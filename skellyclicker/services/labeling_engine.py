@@ -222,6 +222,31 @@ class LabelingEngine(BaseModel):
 			video.contrast = value
 		return value
 
+	def zoom_at(self, x: int, y: int, direction: str) -> bool:
+		"""Zoom the video under the pointer. direction is in, out, or reset.
+
+		Same keys as the desktop viewer: e in, q out, r reset. Reset clears
+		every camera; in/out only change the cell under the pointer.
+		"""
+		from skellyclicker.core.video_handler.zoom_controls import (
+			apply_pointer_zoom,
+			reset_zoom,
+		)
+
+		videos = self.video_handler.videos
+		if direction == "reset":
+			reset_zoom(videos)
+			return True
+		if direction not in ("in", "out"):
+			raise ValueError(f"Unknown zoom direction: {direction}")
+		return apply_pointer_zoom(
+			videos,
+			self.video_handler.grid_parameters,
+			int(x),
+			int(y),
+			zoom_in=direction == "in",
+		)
+
 	@property
 	def contrast(self) -> float:
 		videos = list(self.video_handler.videos.values())

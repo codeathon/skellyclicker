@@ -249,6 +249,11 @@ export const client = {
       method: "POST",
       body: JSON.stringify({ contrast }),
     }),
+  zoom: (x: number, y: number, direction: "in" | "out" | "reset") =>
+    api<LabelingState>("/api/labeling/zoom", {
+      method: "POST",
+      body: JSON.stringify({ x, y, direction }),
+    }),
   setActiveLabelingVideo: (path: string) =>
     api<AppSession>("/api/labeling/active-video", {
       method: "POST",

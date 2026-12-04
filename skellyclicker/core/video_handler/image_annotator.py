@@ -58,6 +58,7 @@ WEB_FULL_HELP_TEXT = (
     "Finish all bodyparts on a frame before leaving it (empty frames may be skipped).\n"
     "Drag the frame slider to scrub previews.\n"
     "Use the vertical contrast slider left of the frame when paused (up = more contrast).\n"
+    "Hover the video and press 'e' to zoom in, 'q' to zoom out, 'r' to reset.\n"
     "Press 'm' to toggle machine / live prediction overlay.\n"
     "Press 'n' to toggle bodypart names on the video.\n"
     "Press 'h' to hide this help.\n"

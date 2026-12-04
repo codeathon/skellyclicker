@@ -114,6 +114,13 @@ class ContrastBody(BaseModel):
 	contrast: float
 
 
+class ZoomBody(BaseModel):
+	"""Pointer zoom. direction is in, out, or reset (desktop e / q / r)."""
+	x: int
+	y: int
+	direction: str
+
+
 class ActiveVideoBody(BaseModel):
 	"""Switch corpus labeler to another session video (path or basename)."""
 	path: str
@@ -454,6 +461,18 @@ def set_labeling_contrast(body: ContrastBody):
 	if not store.labeling_engine:
 		raise HTTPException(status_code=400, detail="Labeler is not open")
 	store.labeling_engine.set_contrast(body.contrast)
+	return store.labeling_engine.state_dict()
+
+
+@app.post("/api/labeling/zoom")
+def labeling_zoom(body: ZoomBody):
+	"""Display-only zoom of the video cell under the pointer (not saved)."""
+	if not store.labeling_engine:
+		raise HTTPException(status_code=400, detail="Labeler is not open")
+	try:
+		store.labeling_engine.zoom_at(body.x, body.y, body.direction)
+	except ValueError as exc:
+		raise HTTPException(status_code=400, detail=str(exc)) from exc
 	return store.labeling_engine.state_dict()
 
 
