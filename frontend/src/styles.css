@@ -419,16 +419,8 @@ button:disabled {
 }
 
 .labeling-zoom-controls button {
-  width: auto;
-  margin-bottom: 0;
   padding: 0.2rem 0.6rem;
   font-size: 0.8rem;
-}
-
-.zoom-step-btn {
-  min-width: 1.8rem;
-  font-size: 1rem;
-  line-height: 1;
 }
 
 .zoom-level {
@@ -924,8 +916,6 @@ button:disabled {
   max-height: 100%;
   border: 1px solid #2a3441;
   border-radius: 4px;
-  /* Default pointer. A colored plus looked like a placed label on hover. */
-  cursor: default;
 }
 
 .frame-scrubber {

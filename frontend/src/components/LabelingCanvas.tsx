@@ -104,19 +104,10 @@ const MAX_ZOOM_STEPS_PER_REQUEST = 40;
 
 type PendingZoom = { x: number; y: number; reset: boolean; net: number };
 
-/** True when the pointer is inside the frame bitmap, not the stage padding. */
-function pointerInsideCanvas(
-	canvas: HTMLCanvasElement,
-	clientX: number,
-	clientY: number,
-): boolean {
-	const rect = canvas.getBoundingClientRect();
-	return (
-		clientX >= rect.left &&
-		clientX <= rect.right &&
-		clientY >= rect.top &&
-		clientY <= rect.bottom
-	);
+/** Colored crosshair cursor matching the active bodypart in the legend. */
+function crosshairCursorCss(color: string): string {
+	const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><line x1='12' y1='3' x2='12' y2='21' stroke='${color}' stroke-width='2'/><line x1='3' y1='12' x2='21' y2='12' stroke='${color}' stroke-width='2'/></svg>`;
+	return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, crosshair`;
 }
 
 async function isJpegBlob(blob: Blob): Promise<boolean> {
@@ -179,9 +170,9 @@ export function LabelingCanvas({
 	const playTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const frameCountRef = useRef(0);
 	const gridSizeRef = useRef({ w: 0, h: 0 });
-	// Last pointer in viewport pixels. Key zoom rechecks the canvas rect from this
-	// so a missed mouseenter/leave cannot leave hover stuck off.
-	const clientPointerRef = useRef<{ x: number; y: number } | null>(null);
+	// Last pointer in canvas pixels, and whether it is still over the video.
+	const pointerRef = useRef<{ x: number; y: number } | null>(null);
+	const hoveringCanvasRef = useRef(false);
 	// Zoom steps queued while a request is in flight are merged into one call,
 	// so held keys and fast wheel ticks never pile up behind slow frame renders.
 	const zoomPendingRef = useRef<PendingZoom | null>(null);
@@ -311,20 +302,6 @@ export function LabelingCanvas({
 		},
 		[paintFrameBlob],
 	);
-
-	const pointUnderPointer = useCallback((): { x: number; y: number } | null => {
-		const canvas = canvasRef.current;
-		const client = clientPointerRef.current;
-		if (!canvas || !client) return null;
-		if (!pointerInsideCanvas(canvas, client.x, client.y)) return null;
-		return canvasImagePoint(canvas, client.x, client.y);
-	}, []);
-
-	const focusLabelerForKeys = useCallback(() => {
-		// Hover does not focus the page. Without this, e/q never reach the labeler.
-		if (isTypingTarget(document.activeElement)) return;
-		containerRef.current?.focus({ preventScroll: true });
-	}, []);
 
 	const pumpZoom = useCallback(async () => {
 		if (zoomBusyRef.current) return;
@@ -728,23 +705,20 @@ export function LabelingCanvas({
 			const key = e.key.toLowerCase();
 
 			const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target);
-			const zoomIn = key === "e" || e.code === "KeyE";
-			const zoomOut = key === "q" || e.code === "KeyQ";
-			const zoomReset = key === "r" || e.code === "KeyR";
 
-			if (zoomReset && plainKey) {
+			if (key === "r" && plainKey) {
 				// Reset clears every camera, so the pointer position does not matter.
 				e.preventDefault();
 				queueZoom(0, 0, "reset");
 				return;
 			}
 
-			if ((zoomIn || zoomOut) && plainKey) {
+			if ((key === "e" || key === "q") && plainKey) {
 				// Same keys as the desktop viewer: zoom the cell under the pointer.
-				const point = pointUnderPointer();
+				const point = hoveringCanvasRef.current ? pointerRef.current : null;
 				if (point) {
 					e.preventDefault();
-					queueZoom(point.x, point.y, zoomIn ? "in" : "out");
+					queueZoom(point.x, point.y, key === "e" ? "in" : "out");
 					return;
 				}
 			}
@@ -815,7 +789,7 @@ export function LabelingCanvas({
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [state, closeLabeler, loadFrame, fetchAndPaintFrame, stopPlaying, togglePlaying, undoLastLabel, refreshAfterOverlayToggle, queueZoom, pointUnderPointer]);
+	}, [state, closeLabeler, loadFrame, fetchAndPaintFrame, stopPlaying, togglePlaying, undoLastLabel, refreshAfterOverlayToggle, queueZoom]);
 
 	const onActivePoint = useCallback(
 		(pointName: string) => {
@@ -852,26 +826,20 @@ export function LabelingCanvas({
 		[onSessionUpdate, refresh, stopPlaying],
 	);
 
-	const hasState = state !== null;
+	const rememberPointer = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		pointerRef.current = canvasImagePoint(canvas, e.clientX, e.clientY);
+		hoveringCanvasRef.current = true;
+	};
 
-	// Track the pointer on the window. React enter/leave on the canvas misses
-	// moves that start over the frame, which made e/q look dead while the
-	// labeling cursor was still showing.
-	useEffect(() => {
-		if (!hasState) return;
-		const onMove = (e: PointerEvent) => {
-			clientPointerRef.current = { x: e.clientX, y: e.clientY };
-			const canvas = canvasRef.current;
-			const box = containerRef.current;
-			if (!canvas || !pointerInsideCanvas(canvas, e.clientX, e.clientY)) return;
-			if (box && document.activeElement !== box) focusLabelerForKeys();
-		};
-		window.addEventListener("pointermove", onMove);
-		return () => window.removeEventListener("pointermove", onMove);
-	}, [hasState, focusLabelerForKeys]);
+	const onCanvasLeave = () => {
+		hoveringCanvasRef.current = false;
+	};
 
 	// React registers wheel listeners as passive, so preventDefault there is
 	// ignored and the page scrolls. Attach a native non-passive listener.
+	const hasState = state !== null;
 	useEffect(() => {
 		const canvas = canvasRef.current;
 		if (!canvas || !hasState) return;
@@ -881,8 +849,9 @@ export function LabelingCanvas({
 		const onWheel = (e: WheelEvent) => {
 			if (closingRef.current || e.deltaY === 0) return;
 			e.preventDefault();
-			clientPointerRef.current = { x: e.clientX, y: e.clientY };
 			const point = canvasImagePoint(canvas, e.clientX, e.clientY);
+			pointerRef.current = point;
+			hoveringCanvasRef.current = true;
 			const dy = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
 			let direction: number;
 			if (Math.abs(dy) >= 50) {
@@ -960,16 +929,10 @@ export function LabelingCanvas({
 
 	if (!state) return <p>Loading labeler…</p>;
 
+	const activeCursor = crosshairCursorCss(
+		pointColorCss(state.point_colors, state.active_point),
+	);
 	const zoomScale = Math.max(1, ...(state.zoom_scales ?? [1]));
-	const zoomAtFrameCenter = (direction: "in" | "out") => {
-		const canvas = canvasRef.current;
-		const point = pointUnderPointer() ?? {
-			x: Math.round((canvas?.width ?? 0) / 2),
-			y: Math.round((canvas?.height ?? 0) / 2),
-		};
-		focusLabelerForKeys();
-		queueZoom(point.x, point.y, direction);
-	};
 	const humanLabelsName = humanLabelsDisplayName(
 		labelsPathRef.current ?? humanLabelsPath,
 		videoPaths,
@@ -989,27 +952,9 @@ export function LabelingCanvas({
 		>
 			<div className="labeling-toolbar">
 				<div className="labeling-zoom-controls">
-					<button
-						type="button"
-						className="zoom-step-btn"
-						aria-label="Zoom out"
-						disabled={zoomScale <= 1}
-						onClick={() => zoomAtFrameCenter("out")}
-					>
-						−
-					</button>
 					<span className="zoom-level" aria-label="Zoom level">
 						{zoomScale.toFixed(zoomScale < 10 ? 2 : 1)}×
 					</span>
-					<button
-						type="button"
-						className="zoom-step-btn"
-						aria-label="Zoom in"
-						disabled={zoomScale >= 10}
-						onClick={() => zoomAtFrameCenter("in")}
-					>
-						+
-					</button>
 					<button
 						type="button"
 						className="zoom-reset-btn"
@@ -1130,6 +1075,10 @@ export function LabelingCanvas({
 						<canvas
 							ref={canvasRef}
 							className="label-canvas"
+							style={{ cursor: activeCursor }}
+							onMouseMove={rememberPointer}
+							onMouseEnter={rememberPointer}
+							onMouseLeave={onCanvasLeave}
 							onClick={onClick}
 						/>
 					</div>
