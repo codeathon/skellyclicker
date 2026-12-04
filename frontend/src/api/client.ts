@@ -158,7 +158,15 @@ async function dialogApi(body: object, path: string): Promise<{ paths: string[] 
   return res.json();
 }
 
+export interface VersionInfo {
+  server: string;
+  frontend_build: string | null;
+  frontend_dist: string;
+  in_sync: boolean;
+}
+
 export const client = {
+  getVersion: () => api<VersionInfo>("/api/version"),
   getSession: () => api<AppSession>("/api/session"),
   newSession: () => api<AppSession>("/api/session/new", { method: "POST" }),
   saveSession: (path: string) =>

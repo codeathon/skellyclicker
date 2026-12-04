@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +35,14 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SkellyClicker", version="0.2.0", lifespan=_lifespan)
+
+
+@app.get("/api/version")
+def api_version() -> dict:
+	"""Running server version and the version of the page build it serves."""
+	from skellyclicker.version import version_info
+
+	return version_info()
 
 
 @app.get("/api/health")
@@ -74,6 +82,22 @@ app.add_middleware(
 	allow_methods=["*"],
 	allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def revalidate_page_shell(request: Request, call_next):
+	"""Make browsers re-check index.html so a rebuild shows on a normal reload.
+
+	The JS/CSS under /assets have content hashes in their names, so they can be
+	cached; only the HTML that points at them must not be served stale.
+	"""
+	response = await call_next(request)
+	path = request.url.path
+	if not path.startswith(("/api/", "/ws")) and (
+		path == "/" or path.endswith(".html") or path.endswith("version.json")
+	):
+		response.headers["Cache-Control"] = "no-cache"
+	return response
 
 
 class PathListBody(BaseModel):

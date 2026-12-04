@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, AppSession, client } from "./api/client";
+import { ApiError, AppSession, client, type VersionInfo } from "./api/client";
 import { humanLabelsDisplayName, labelsFileBasename } from "./api/labelsCsvName";
 import { pathDialog } from "./api/pathDialog";
 import { DlcSettings } from "./components/DlcSettings";
@@ -75,6 +75,7 @@ export default function App() {
   const [session, setSession] = useState<AppSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [versionProblem, setVersionProblem] = useState<string | null>(null);
   const [openingLabeler, setOpeningLabeler] = useState(false);
   const [jobProgress, setJobProgress] = useState<JobProgressState | null>(null);
   const watchedJobRef = useRef<string | null>(null);
@@ -186,6 +187,15 @@ export default function App() {
     [watchJob, refresh],
   );
 
+  // Say so when this page, the build on disk, and the server disagree, so a
+  // stale page never silently hides new features.
+  useEffect(() => {
+    client
+      .getVersion()
+      .then((v) => setVersionProblem(describeVersionProblem(__APP_VERSION__, v)))
+      .catch(() => undefined);
+  }, []);
+
   // Fresh in-memory session every time the app is opened (no Start New button).
   useEffect(() => {
     client
@@ -248,8 +258,15 @@ export default function App() {
           )}
           <p className="status">{session.status_message}</p>
         </div>
-        <h1>SkellyClicker</h1>
+        <h1>
+          SkellyClicker <span className="app-version">{__APP_VERSION__}</span>
+        </h1>
       </header>
+      {versionProblem && (
+        <div className="version-problem" role="alert">
+          {versionProblem}
+        </div>
+      )}
 
       <div className={labeling ? "layout layout--labeling" : "layout"}>
         {!labeling && (
@@ -505,4 +522,18 @@ export default function App() {
       </div>
     </div>
   );
+}
+
+function describeVersionProblem(page: string, v: VersionInfo): string | null {
+  const dist = v.frontend_dist.replace(/[\\/]dist$/, "");
+  if (!v.frontend_build) {
+    return `The server (${v.server}) has no page build. Run: cd ${dist} && npm install && npm run build, then reload.`;
+  }
+  if (page !== v.frontend_build) {
+    return `This tab shows an old page (${page}); the server has ${v.frontend_build}. Reload with Ctrl+Shift+R (Cmd+Shift+R on Mac).`;
+  }
+  if (v.frontend_build !== v.server) {
+    return `Page build ${v.frontend_build} does not match the server code ${v.server}. Run: cd ${dist} && npm run build, restart the server, then reload.`;
+  }
+  return null;
 }
