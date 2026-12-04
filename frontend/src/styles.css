@@ -58,6 +58,22 @@ header h1 {
   flex-shrink: 0;
 }
 
+.app-version {
+  margin-left: 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: #7a8aa0;
+  font-variant-numeric: tabular-nums;
+}
+
+.version-problem {
+  padding: 0.5rem 1.5rem;
+  background: #7f1d1d;
+  color: #fee2e2;
+  font-size: 0.85rem;
+  border-bottom: 1px solid #b91c1c;
+}
+
 .status {
   margin: 0;
   color: #8b9cb3;
