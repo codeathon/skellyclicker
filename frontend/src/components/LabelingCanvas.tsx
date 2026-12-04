@@ -32,10 +32,11 @@ function isIgnorableFetchError(err: unknown): boolean {
 /** Matches skellyclicker.core.video_handler.image_annotator.WEB_FULL_HELP_TEXT */
 const WEB_FULL_HELP_TEXT = `Click the video to place the active bodypart.
 Use 'a' / 'd' or arrow keys for previous / next frame.
+Zoom: hover the video, then press 'e' to zoom in, 'q' to zoom out (or scroll the wheel). Press 'r' to reset.
+  Zoom follows the pointer, goes up to 10×, and is display-only: clicks still label the true pixel.
 Finish all bodyparts on a frame before leaving it (empty frames may be skipped).
 Drag the frame slider to scrub previews.
 Use the vertical contrast slider (left of the frame) when paused — up = more contrast.
-Hover the video and press 'e' to zoom in, 'q' to zoom out, 'r' to reset (or scroll).
 Press 'm' to toggle machine / live prediction overlay.
 Press 'n' to toggle bodypart names on the video.
 Press 'h' to hide this help.
@@ -965,7 +966,7 @@ export function LabelingCanvas({
 					</button>
 				</div>
 				<span className="hint labeling-toolbar-hint">
-					a/d or ←/→ frames · Space play/pause · hover + e/q or scroll zoom · r reset zoom · u / Ctrl+Z undo · n label names · m machine overlay · h help · Esc close
+					a/d or ←/→ frames · Zoom: hover video + e (in) / q (out) or scroll · r reset zoom · Space play/pause · u / Ctrl+Z undo · n label names · m machine overlay · h help · Esc close
 				</span>
 			</div>
 			{error && <div className="error">{error}</div>}
@@ -1226,7 +1227,9 @@ export function LabelingCanvas({
 						{state.show_help ? (
 							<pre className="labeling-help-full">{WEB_FULL_HELP_TEXT}</pre>
 						) : (
-							<p className="labeling-help-short">Press H for help · Esc to close</p>
+							<p className="labeling-help-short">
+								a/d frames · hover + E/Q or scroll to zoom · R reset zoom · H help · Esc close
+							</p>
 						)}
 					</div>
 				</aside>
