@@ -26,6 +26,8 @@ PERF_SAMPLE_MAX_FRAMES = 200
 # Labeler left panel: include machine-only nav when CSV is sparse (not full analyze).
 MAX_NAV_MACHINE_FRAMES = 500
 ZOOM_STEP = 1.1
+# Web labeler: one request per key press, so each step is larger than desktop.
+WEB_ZOOM_STEP = 1.25
 ZOOM_MIN = 1.0
 ZOOM_MAX = 10.0
 POSITION_EPSILON = 1e-6  # Small threshold for position changes

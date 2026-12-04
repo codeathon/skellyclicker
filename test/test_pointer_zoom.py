@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from skellyclicker import ZOOM_MAX, ZOOM_MIN, ZOOM_STEP
+import pytest
+
+from skellyclicker import WEB_ZOOM_STEP, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP
 from skellyclicker.core.video_handler.video_models import (
 	GridParameters,
 	VideoScalingParameters,
@@ -93,6 +95,30 @@ def test_engine_zoom_at_updates_hovered_video_only():
 	engine = LabelingEngine(video_handler=handler)
 	assert engine.zoom_at(150, 30, "in") is True
 	assert left.zoom_state.scale == ZOOM_MIN
-	assert right.zoom_state.scale == ZOOM_STEP
+	assert right.zoom_state.scale == WEB_ZOOM_STEP
+	assert engine.zoom_scales == [ZOOM_MIN, WEB_ZOOM_STEP]
 	assert engine.zoom_at(0, 0, "reset") is True
 	assert right.zoom_state.scale == ZOOM_MIN
+
+
+def _engine(*videos):
+	handler = SimpleNamespace(
+		videos={f"v{i}.mp4": v for i, v in enumerate(videos)},
+		grid_parameters=_grid(),
+	)
+	return LabelingEngine(video_handler=handler)
+
+
+def test_engine_batched_steps_match_single_presses():
+	one, batched = _video(), _video()
+	single_engine = _engine(one)
+	for _ in range(3):
+		single_engine.zoom_at(40, 20, "in")
+	_engine(batched).zoom_at(40, 20, "in", steps=3)
+	assert batched.zoom_state == one.zoom_state
+	assert batched.zoom_state.scale == pytest.approx(WEB_ZOOM_STEP**3)
+
+
+def test_engine_rejects_unknown_direction():
+	with pytest.raises(ValueError):
+		_engine(_video()).zoom_at(0, 0, "sideways")

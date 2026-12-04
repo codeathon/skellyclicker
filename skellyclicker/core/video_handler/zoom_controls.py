@@ -31,8 +31,12 @@ def apply_pointer_zoom(
 	x: int,
 	y: int,
 	zoom_in: bool,
+	step: float = ZOOM_STEP,
 ) -> bool:
-	"""Zoom the cell under (x, y). False when the pointer misses the grid."""
+	"""Zoom the cell under (x, y). False when the pointer misses the grid.
+
+	``step`` is the scale factor per call; the desktop viewer keeps ZOOM_STEP.
+	"""
 	if grid.cell_width <= 0 or grid.cell_height <= 0:
 		return False
 	ordered = videos_in_grid_order(videos)
@@ -45,7 +49,7 @@ def apply_pointer_zoom(
 	if video.scaling_params is None:
 		return False
 	_recenter_on_pointer(video, grid, x, y)
-	_step_scale(video.zoom_state, zoom_in)
+	_step_scale(video.zoom_state, zoom_in, step)
 	return True
 
 
@@ -87,9 +91,9 @@ def _recenter_while_zoomed(
 		zoom_state.center_y = scaling.y_offset + int(new_center_y / zoom_state.scale)
 
 
-def _step_scale(zoom_state: ZoomState, zoom_in: bool) -> None:
+def _step_scale(zoom_state: ZoomState, zoom_in: bool, step: float = ZOOM_STEP) -> None:
 	if zoom_in:
-		zoom_state.scale *= ZOOM_STEP
+		zoom_state.scale *= step
 	else:
-		zoom_state.scale /= ZOOM_STEP
+		zoom_state.scale /= step
 	zoom_state.scale = float(min(ZOOM_MAX, max(ZOOM_MIN, zoom_state.scale)))
