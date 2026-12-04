@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from skellyclicker import (
 	LABELER_JPEG_QUALITY_COMMITTED,
 	LABELER_JPEG_QUALITY_PREVIEW,
+	WEB_ZOOM_STEP,
 )
 from skellyclicker.core.video_handler.image_annotator import get_colors_for_css
 from skellyclicker.core.video_handler.video_handler import VideoHandler
@@ -221,6 +222,43 @@ class LabelingEngine(BaseModel):
 		for video in self.video_handler.videos.values():
 			video.contrast = value
 		return value
+
+	def zoom_at(self, x: int, y: int, direction: str, steps: int = 1) -> bool:
+		"""Zoom the video under the pointer. direction is in, out, or reset.
+
+		Same keys as the desktop viewer: e in, q out, r reset. Reset clears
+		every camera; in/out only change the cell under the pointer. ``steps``
+		lets the browser batch held keys and wheel ticks into one request.
+		"""
+		from skellyclicker.core.video_handler.zoom_controls import (
+			apply_pointer_zoom,
+			reset_zoom,
+		)
+
+		videos = self.video_handler.videos
+		if direction == "reset":
+			reset_zoom(videos)
+			return True
+		if direction not in ("in", "out"):
+			raise ValueError(f"Unknown zoom direction: {direction}")
+		changed = False
+		for _ in range(max(1, int(steps))):
+			changed = apply_pointer_zoom(
+				videos,
+				self.video_handler.grid_parameters,
+				int(x),
+				int(y),
+				zoom_in=direction == "in",
+				step=WEB_ZOOM_STEP,
+			) or changed
+		return changed
+
+	@property
+	def zoom_scales(self) -> list[float]:
+		return [
+			round(float(v.zoom_state.scale), 3)
+			for v in self.video_handler.videos.values()
+		]
 
 	@property
 	def contrast(self) -> float:
@@ -492,6 +530,7 @@ class LabelingEngine(BaseModel):
 			),
 			"auto_next_point": self.auto_next_point,
 			"contrast": self.contrast,
+			"zoom_scales": self.zoom_scales,
 			"grid_width": handler.grid_parameters.total_width,
 			"grid_height": handler.grid_parameters.total_height,
 			"labeling_mode": self.labeling_mode.value,

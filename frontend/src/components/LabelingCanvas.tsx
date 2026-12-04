@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	type CSSProperties,
+	type MouseEvent as ReactMouseEvent,
+} from "react";
 import { AppSession, client, LabelingState, NavFrameItem } from "../api/client";
 import { humanLabelsDisplayName, labelsFileBasename } from "../api/labelsCsvName";
 
@@ -25,6 +32,8 @@ function isIgnorableFetchError(err: unknown): boolean {
 /** Matches skellyclicker.core.video_handler.image_annotator.WEB_FULL_HELP_TEXT */
 const WEB_FULL_HELP_TEXT = `Click the video to place the active bodypart.
 Use 'a' / 'd' or arrow keys for previous / next frame.
+Zoom: hover the video, then press 'e' to zoom in, 'q' to zoom out (or scroll the wheel). Press 'r' to reset.
+  Zoom follows the pointer, goes up to 10×, and is display-only: clicks still label the true pixel.
 Finish all bodyparts on a frame before leaving it (empty frames may be skipped).
 Drag the frame slider to scrub previews.
 Use the vertical contrast slider (left of the frame) when paused — up = more contrast.
@@ -56,6 +65,45 @@ function pointColorCss(
 	const rgb = colors[name];
 	return rgb ? `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})` : "rgb(255, 0, 255)";
 }
+
+/** Map a pointer event into the canvas bitmap, matching click coordinates. */
+function canvasImagePoint(
+	canvas: HTMLCanvasElement,
+	clientX: number,
+	clientY: number,
+): { x: number; y: number } {
+	const rect = canvas.getBoundingClientRect();
+	const scaleX = canvas.width / Math.max(rect.width, 1);
+	const scaleY = canvas.height / Math.max(rect.height, 1);
+	return {
+		x: Math.round((clientX - rect.left) * scaleX),
+		y: Math.round((clientY - rect.top) * scaleY),
+	};
+}
+
+// Inputs that never take typed text. The frame scrubber and contrast rail are
+// range inputs and keep focus after a drag, so they must not swallow e/q/r/z.
+const NON_TEXT_INPUT_TYPES = new Set([
+	"range",
+	"checkbox",
+	"radio",
+	"button",
+	"submit",
+	"reset",
+	"color",
+	"file",
+]);
+
+function isTypingTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.has(target.type);
+	return target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
+}
+
+/** Server caps one zoom request at this many steps. */
+const MAX_ZOOM_STEPS_PER_REQUEST = 40;
+
+type PendingZoom = { x: number; y: number; reset: boolean; net: number };
 
 /** Colored crosshair cursor matching the active bodypart in the legend. */
 function crosshairCursorCss(color: string): string {
@@ -123,6 +171,13 @@ export function LabelingCanvas({
 	const playTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const frameCountRef = useRef(0);
 	const gridSizeRef = useRef({ w: 0, h: 0 });
+	// Last pointer in canvas pixels, and whether it is still over the video.
+	const pointerRef = useRef<{ x: number; y: number } | null>(null);
+	const hoveringCanvasRef = useRef(false);
+	// Zoom steps queued while a request is in flight are merged into one call,
+	// so held keys and fast wheel ticks never pile up behind slow frame renders.
+	const zoomPendingRef = useRef<PendingZoom | null>(null);
+	const zoomBusyRef = useRef(false);
 	// CSS display size locked from the last committed frame so scrub previews
 	// upscale in place instead of shrinking the on-screen box.
 	const lockedDisplaySizeRef = useRef<{ w: number; h: number } | null>(null);
@@ -247,6 +302,54 @@ export function LabelingCanvas({
 			await paintFrameBlob(blob, gen, preview);
 		},
 		[paintFrameBlob],
+	);
+
+	const pumpZoom = useCallback(async () => {
+		if (zoomBusyRef.current) return;
+		zoomBusyRef.current = true;
+		try {
+			while (zoomPendingRef.current) {
+				const p = zoomPendingRef.current;
+				zoomPendingRef.current = null;
+				if (closingRef.current) return;
+				let s: LabelingState | null = null;
+				if (p.reset) s = await client.zoom(p.x, p.y, "reset");
+				if (p.net !== 0) {
+					const steps = Math.min(Math.abs(p.net), MAX_ZOOM_STEPS_PER_REQUEST);
+					s = await client.zoom(p.x, p.y, p.net > 0 ? "in" : "out", steps);
+				}
+				if (!s) continue;
+				const scales = s.zoom_scales;
+				// Only merge zoom: other fields may be mid-update from clicks or nav.
+				setState((prev) => (prev ? { ...prev, zoom_scales: scales } : prev));
+				const gen = ++previewGenRef.current;
+				await fetchAndPaintFrame(frameRef.current, false, gen);
+			}
+		} catch (err) {
+			zoomPendingRef.current = null;
+			if (!isIgnorableFetchError(err)) {
+				setError(err instanceof Error ? err.message : String(err));
+			}
+		} finally {
+			zoomBusyRef.current = false;
+		}
+	}, [fetchAndPaintFrame]);
+
+	const queueZoom = useCallback(
+		(x: number, y: number, direction: "in" | "out" | "reset") => {
+			const p = zoomPendingRef.current ?? { x, y, reset: false, net: 0 };
+			p.x = x;
+			p.y = y;
+			if (direction === "reset") {
+				p.reset = true;
+				p.net = 0;
+			} else {
+				p.net += direction === "in" ? 1 : -1;
+			}
+			zoomPendingRef.current = p;
+			void pumpZoom();
+		},
+		[pumpZoom],
 	);
 
 	const clearLiveOverlayRetries = useCallback(() => {
@@ -602,6 +705,25 @@ export function LabelingCanvas({
 			if (!state || closingRef.current) return;
 			const key = e.key.toLowerCase();
 
+			const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target);
+
+			if (key === "r" && plainKey) {
+				// Reset clears every camera, so the pointer position does not matter.
+				e.preventDefault();
+				queueZoom(0, 0, "reset");
+				return;
+			}
+
+			if ((key === "e" || key === "q") && plainKey) {
+				// Same keys as the desktop viewer: zoom the cell under the pointer.
+				const point = hoveringCanvasRef.current ? pointerRef.current : null;
+				if (point) {
+					e.preventDefault();
+					queueZoom(point.x, point.y, key === "e" ? "in" : "out");
+					return;
+				}
+			}
+
 			if (key === "escape") {
 				e.preventDefault();
 				const save = window.confirm("Save labels before closing?");
@@ -668,7 +790,7 @@ export function LabelingCanvas({
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [state, closeLabeler, loadFrame, fetchAndPaintFrame, stopPlaying, togglePlaying, undoLastLabel, refreshAfterOverlayToggle]);
+	}, [state, closeLabeler, loadFrame, fetchAndPaintFrame, stopPlaying, togglePlaying, undoLastLabel, refreshAfterOverlayToggle, queueZoom]);
 
 	const onActivePoint = useCallback(
 		(pointName: string) => {
@@ -705,15 +827,54 @@ export function LabelingCanvas({
 		[onSessionUpdate, refresh, stopPlaying],
 	);
 
-	const onClick = async (e: React.MouseEvent<HTMLCanvasElement>) => {
+	const rememberPointer = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		pointerRef.current = canvasImagePoint(canvas, e.clientX, e.clientY);
+		hoveringCanvasRef.current = true;
+	};
+
+	const onCanvasLeave = () => {
+		hoveringCanvasRef.current = false;
+	};
+
+	// React registers wheel listeners as passive, so preventDefault there is
+	// ignored and the page scrolls. Attach a native non-passive listener.
+	const hasState = state !== null;
+	useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas || !hasState) return;
+		// A mouse notch is one step. Trackpads send many small deltas, so add
+		// those up first or one swipe would jump straight to max zoom.
+		let smallDeltaSum = 0;
+		const onWheel = (e: WheelEvent) => {
+			if (closingRef.current || e.deltaY === 0) return;
+			e.preventDefault();
+			const point = canvasImagePoint(canvas, e.clientX, e.clientY);
+			pointerRef.current = point;
+			hoveringCanvasRef.current = true;
+			const dy = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
+			let direction: number;
+			if (Math.abs(dy) >= 50) {
+				smallDeltaSum = 0;
+				direction = Math.sign(dy);
+			} else {
+				smallDeltaSum += dy;
+				if (Math.abs(smallDeltaSum) < 100) return;
+				direction = Math.sign(smallDeltaSum);
+				smallDeltaSum = 0;
+			}
+			queueZoom(point.x, point.y, direction < 0 ? "in" : "out");
+		};
+		canvas.addEventListener("wheel", onWheel, { passive: false });
+		return () => canvas.removeEventListener("wheel", onWheel);
+	}, [hasState, queueZoom]);
+
+	const onClick = async (e: ReactMouseEvent<HTMLCanvasElement>) => {
 		const canvas = canvasRef.current;
 		if (!canvas || !state || closingRef.current) return;
 		stopPlaying(false);
-		const rect = canvas.getBoundingClientRect();
-		const scaleX = canvas.width / rect.width;
-		const scaleY = canvas.height / rect.height;
-		const x = Math.round((e.clientX - rect.left) * scaleX);
-		const y = Math.round((e.clientY - rect.top) * scaleY);
+		const { x, y } = canvasImagePoint(canvas, e.clientX, e.clientY);
 		const gen = ++previewGenRef.current;
 		try {
 			const s = await client.click(x, y);
@@ -772,6 +933,7 @@ export function LabelingCanvas({
 	const activeCursor = crosshairCursorCss(
 		pointColorCss(state.point_colors, state.active_point),
 	);
+	const zoomScale = Math.max(1, ...(state.zoom_scales ?? [1]));
 	const humanLabelsName = humanLabelsDisplayName(
 		labelsPathRef.current ?? humanLabelsPath,
 		videoPaths,
@@ -790,8 +952,21 @@ export function LabelingCanvas({
 			onMouseDown={() => containerRef.current?.focus()}
 		>
 			<div className="labeling-toolbar">
+				<div className="labeling-zoom-controls">
+					<span className="zoom-level" aria-label="Zoom level">
+						{zoomScale.toFixed(zoomScale < 10 ? 2 : 1)}×
+					</span>
+					<button
+						type="button"
+						className="zoom-reset-btn"
+						disabled={zoomScale <= 1}
+						onClick={() => queueZoom(0, 0, "reset")}
+					>
+						Reset zoom
+					</button>
+				</div>
 				<span className="hint labeling-toolbar-hint">
-					a/d or ←/→ frames · Space play/pause · u / Ctrl+Z undo · n label names · scrub slider · m machine overlay · h help · Esc close
+					a/d or ←/→ frames · Zoom: hover video + e (in) / q (out) or scroll · r reset zoom · Space play/pause · u / Ctrl+Z undo · n label names · m machine overlay · h help · Esc close
 				</span>
 			</div>
 			{error && <div className="error">{error}</div>}
@@ -902,6 +1077,9 @@ export function LabelingCanvas({
 							ref={canvasRef}
 							className="label-canvas"
 							style={{ cursor: activeCursor }}
+							onMouseMove={rememberPointer}
+							onMouseEnter={rememberPointer}
+							onMouseLeave={onCanvasLeave}
 							onClick={onClick}
 						/>
 					</div>
@@ -1049,7 +1227,9 @@ export function LabelingCanvas({
 						{state.show_help ? (
 							<pre className="labeling-help-full">{WEB_FULL_HELP_TEXT}</pre>
 						) : (
-							<p className="labeling-help-short">Press H for help · Esc to close</p>
+							<p className="labeling-help-short">
+								a/d frames · hover + E/Q or scroll to zoom · R reset zoom · H help · Esc close
+							</p>
 						)}
 					</div>
 				</aside>

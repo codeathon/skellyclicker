@@ -77,6 +77,8 @@ export interface LabelingState {
   live_inference_ready?: boolean;
   auto_next_point: boolean;
   contrast?: number;
+  /** Display-only zoom per camera (1 = not zoomed). */
+  zoom_scales?: number[];
   grid_width: number;
   grid_height: number;
   labeling_mode?: LabelingMode;
@@ -248,6 +250,11 @@ export const client = {
     api<LabelingState>("/api/labeling/contrast", {
       method: "POST",
       body: JSON.stringify({ contrast }),
+    }),
+  zoom: (x: number, y: number, direction: "in" | "out" | "reset", steps = 1) =>
+    api<LabelingState>("/api/labeling/zoom", {
+      method: "POST",
+      body: JSON.stringify({ x, y, direction, steps }),
     }),
   setActiveLabelingVideo: (path: string) =>
     api<AppSession>("/api/labeling/active-video", {

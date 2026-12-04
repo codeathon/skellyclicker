@@ -55,6 +55,8 @@ FULL_HELP_TEXT = (
 WEB_FULL_HELP_TEXT = (
     "Click the video to place the active bodypart.\n"
     "Use 'a' / 'd' or arrow keys for previous / next frame.\n"
+    "Zoom: hover the video, then press 'e' to zoom in, 'q' to zoom out (or scroll the wheel). Press 'r' to reset.\n"
+    "  Zoom follows the pointer, goes up to 10x, and is display-only: clicks still label the true pixel.\n"
     "Finish all bodyparts on a frame before leaving it (empty frames may be skipped).\n"
     "Drag the frame slider to scrub previews.\n"
     "Use the vertical contrast slider left of the frame when paused (up = more contrast).\n"

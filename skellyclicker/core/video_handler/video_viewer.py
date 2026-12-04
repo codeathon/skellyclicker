@@ -5,11 +5,11 @@ from pathlib import Path
 from typing import Callable
 
 import cv2
-import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-from skellyclicker import MAX_WINDOW_SIZE, POSITION_EPSILON
+from skellyclicker import MAX_WINDOW_SIZE
 from skellyclicker.core.video_handler.video_handler import VideoHandler
+from skellyclicker.core.video_handler.zoom_controls import apply_pointer_zoom
 
 logger = logging.getLogger(__name__)
 
@@ -290,60 +290,16 @@ class VideoViewer(BaseModel):
             self._zoom(x, y, flags, cell_x, cell_y)
 
     def _zoom(self, x, y, flags, cell_x, cell_y):
-        video_idx = cell_y * self.video_handler.grid_parameters.columns + cell_x
-        if video_idx < len(self.video_handler.videos.values()):
-            video = list(self.video_handler.videos.values())[video_idx]
-            scaling = video.scaling_params
-            zoom_state = video.zoom_state
-
-            # Get relative position within cell
-            cell_relative_x = x % self.video_handler.grid_parameters.cell_width
-            cell_relative_y = y % self.video_handler.grid_parameters.cell_height
-
-            if zoom_state.scale > 1.0:
-                # Calculate current visible region
-                relative_x = (
-                    zoom_state.center_x - scaling.x_offset
-                ) / scaling.scaled_width
-                relative_y = (
-                    zoom_state.center_y - scaling.y_offset
-                ) / scaling.scaled_height
-
-                # Calculate center point in zoomed coordinates
-                zoomed_width = int(scaling.scaled_width * zoom_state.scale)
-                zoomed_height = int(scaling.scaled_height * zoom_state.scale)
-
-                center_x = int(relative_x * zoomed_width)
-                center_y = int(relative_y * zoomed_height)
-
-                # Calculate visible region bounds
-                x1 = max(0, center_x - scaling.scaled_width // 2)
-                y1 = max(0, center_y - scaling.scaled_height // 2)
-
-                # Convert mouse position to be relative to current visible region
-                new_center_x = x1 + (cell_relative_x - scaling.x_offset)
-                new_center_y = y1 + (cell_relative_y - scaling.y_offset)
-
-                if abs(new_center_x - video.zoom_state.center_x) > POSITION_EPSILON:
-                    video.zoom_state.center_x = scaling.x_offset + int(
-                        new_center_x / zoom_state.scale
-                    )
-                if abs(new_center_y - video.zoom_state.center_y) > POSITION_EPSILON:
-                    video.zoom_state.center_y = scaling.y_offset + int(
-                        new_center_y / zoom_state.scale
-                    )
-            else:
-                # Initial zoom, use raw cell coordinates
-                video.zoom_state.center_x = cell_relative_x
-                video.zoom_state.center_y = cell_relative_y
-
-                # Update zoom scale
-            if flags > 0:  # Scroll up to zoom in
-                video.zoom_state.scale *= 1.1
-            else:  # Scroll down to zoom out
-                video.zoom_state.scale /= 1.1
-            # Keep zoom scale within reasonable limits
-            video.zoom_state.scale = np.clip(video.zoom_state.scale, 1.0, 10.0)
+        # cell_x/cell_y stay in the signature so the mouse callback is unchanged.
+        # The shared helper recomputes the cell from x, y (same division).
+        del cell_x, cell_y
+        apply_pointer_zoom(
+            self.video_handler.videos,
+            self.video_handler.grid_parameters,
+            x,
+            y,
+            zoom_in=flags > 0,
+        )
 
     def run(self):
         """Run the video grid viewer."""

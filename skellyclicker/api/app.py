@@ -9,7 +9,9 @@ from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from skellyclicker.services.models import AppSession, WorkflowState
 from skellyclicker.services.errors import SessionConflictError, SessionError
@@ -112,6 +114,14 @@ class ActivePointBody(BaseModel):
 
 class ContrastBody(BaseModel):
 	contrast: float
+
+
+class ZoomBody(BaseModel):
+	"""Pointer zoom. direction is in, out, or reset (desktop e / q / r)."""
+	x: int
+	y: int
+	direction: Literal["in", "out", "reset"]
+	steps: int = Field(default=1, ge=1, le=40)
 
 
 class ActiveVideoBody(BaseModel):
@@ -454,6 +464,18 @@ def set_labeling_contrast(body: ContrastBody):
 	if not store.labeling_engine:
 		raise HTTPException(status_code=400, detail="Labeler is not open")
 	store.labeling_engine.set_contrast(body.contrast)
+	return store.labeling_engine.state_dict()
+
+
+@app.post("/api/labeling/zoom")
+def labeling_zoom(body: ZoomBody):
+	"""Display-only zoom of the video cell under the pointer (not saved)."""
+	if not store.labeling_engine:
+		raise HTTPException(status_code=400, detail="Labeler is not open")
+	try:
+		store.labeling_engine.zoom_at(body.x, body.y, body.direction, body.steps)
+	except ValueError as exc:
+		raise HTTPException(status_code=400, detail=str(exc)) from exc
 	return store.labeling_engine.state_dict()
 
 
