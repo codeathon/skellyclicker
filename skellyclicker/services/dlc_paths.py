@@ -72,10 +72,19 @@ def resolve_analyze_iteration(project_dir: Path, cfg: dict) -> int:
 	latest = latest_iteration_with_pytorch_model(project_dir)
 	if latest is not None:
 		return latest
+	models_root = project_dir / PYTORCH_MODELS_DIR
+	started = sorted(
+		str(p.parent.relative_to(models_root))
+		for p in models_root.glob(f"iteration-*/*/train/{PYTORCH_TRAIN_CONFIG}")
+	) if models_root.is_dir() else []
+	if started:
+		raise FileNotFoundError(
+			f"No trained weights (snapshot-*.pt) under {models_root}. Training was set up "
+			f"in {', '.join(started)} but never saved a snapshot, so it stopped early. "
+			"Train again and check the Train job's error."
+		)
 	raise FileNotFoundError(
-		f"No trained PyTorch model under {project_dir / PYTORCH_MODELS_DIR}. "
-		f"config.yaml iteration={cfg_iter} but no train/{PYTORCH_TRAIN_CONFIG} was found. "
-		"Train the network before analyzing."
+		f"No trained model under {models_root}. Train the network before analyzing."
 	)
 
 

@@ -1,5 +1,6 @@
 """Background DLC train/analyze jobs with WebSocket-friendly status updates."""
 
+import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -7,6 +8,8 @@ from pathlib import Path
 from skellyclicker.services.models import BackgroundJob, JobStatus, WorkflowState
 
 ProgressCallback = Callable[[float | None, str], None]
+
+logger = logging.getLogger("skellyclicker.jobs")
 
 
 class DLCJobRunner:
@@ -31,6 +34,19 @@ class DLCJobRunner:
 		if not job.log_lines or job.log_lines[-1] != message:
 			job.log_lines.append(message)
 
+	def _assert_idle(self) -> None:
+		"""One DLC job at a time: a second start would clobber active_job_id."""
+		active = self._store.session.active_job_id
+		job = self._store.jobs.get(active) if active else None
+		if job is not None and job.status.value in ("pending", "running"):
+			raise ValueError(f"{job.name} is still running. Wait for it to finish.")
+
+	def _fail(self, job: BackgroundJob, exc: Exception) -> None:
+		"""Record a failure where people look: the page and the server terminal."""
+		job.status = JobStatus.failed
+		logger.exception("%s failed: %s", job.name, exc)
+		self._set_progress(job, None, f"{job.name} failed: {exc}")
+
 	def start_train(self) -> BackgroundJob:
 		from skellyclicker.core.deeplabcut_handler.create_deeplabcut.deelabcut_project_config import (
 			DeeplabcutTrainingConfig,
@@ -46,6 +62,13 @@ class DLCJobRunner:
 		labels_path = session.human_labels_path
 		if not labels_path:
 			raise ValueError("Save human labels before training")
+
+		self._assert_idle()
+		from skellyclicker.services.project_names import training_name_error
+
+		name_error = training_name_error(store.dlc_handler.project_config_path)
+		if name_error:
+			raise ValueError(name_error)
 
 		handler = store.dlc_handler
 		videos = list(session.videos)
@@ -84,11 +107,16 @@ class DLCJobRunner:
 					f"Training complete (iteration {handler.iteration})",
 				)
 			except Exception as exc:
-				job.status = JobStatus.failed
-				self._set_progress(job, None, str(exc))
+				self._fail(job, exc)
 			finally:
 				session.active_job_id = None
-				session.workflow_state = WorkflowState.ready_to_analyze
+				# Only a finished run has weights to analyze with; after a failure
+				# the next step is still Train.
+				session.workflow_state = (
+					WorkflowState.ready_to_analyze
+					if job.status == JobStatus.completed
+					else WorkflowState.ready_to_train
+				)
 				session.status_message = job.message
 
 		threading.Thread(target=worker, daemon=True).start()
@@ -105,6 +133,7 @@ class DLCJobRunner:
 			raise ValueError("Load a DLC project first")
 		if not video_paths:
 			raise ValueError("No videos to analyze")
+		self._assert_idle()
 
 		handler = store.dlc_handler
 		job = BackgroundJob(name="Analyze Videos")
@@ -160,8 +189,7 @@ class DLCJobRunner:
 				job.status = JobStatus.completed
 				self._set_progress(job, 1.0, f"Analysis complete: {machine_path}")
 			except Exception as exc:
-				job.status = JobStatus.failed
-				self._set_progress(job, None, str(exc))
+				self._fail(job, exc)
 			finally:
 				session.active_job_id = None
 				if session.workflow_state == WorkflowState.analyzing:
@@ -184,6 +212,7 @@ class DLCJobRunner:
 			raise ValueError("No videos to analyze")
 		if not session.human_labels_path:
 			raise ValueError("Load or save human labels before partial analysis")
+		self._assert_idle()
 
 		handler = store.dlc_handler
 		job = BackgroundJob(name="Partial Analysis")
@@ -240,8 +269,7 @@ class DLCJobRunner:
 				job.status = JobStatus.completed
 				self._set_progress(job, 1.0, f"Partial analysis complete: {result_path}")
 			except Exception as exc:
-				job.status = JobStatus.failed
-				self._set_progress(job, None, str(exc))
+				self._fail(job, exc)
 			finally:
 				session.active_job_id = None
 				if session.workflow_state == WorkflowState.analyzing:

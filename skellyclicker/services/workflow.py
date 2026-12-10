@@ -18,7 +18,7 @@ def derive_workflow_state(session: AppSession) -> WorkflowState:
 		return WorkflowState.review
 	if not session.dlc_project_path:
 		return WorkflowState.needs_project
-	if session.dlc_iteration is None:
+	if not session.has_trained_model:
 		return WorkflowState.ready_to_train
 	return WorkflowState.ready_to_analyze
 
@@ -60,7 +60,9 @@ def build_workflow_hints(session: AppSession) -> dict:
 		missing_analyze.append("Add videos")
 	if not _labels_for_train(session):
 		missing_train.append("Label videos or import human labels before training")
-	if session.dlc_iteration is None:
+	if session.project_name_issue:
+		missing_train.append(session.project_name_issue)
+	if not session.has_trained_model:
 		missing_analyze.append("Train the network before analyzing")
 
 	if session.active_job_id:

@@ -65,6 +65,12 @@ class AppSession(BaseModel):
 	filter_predictions: bool = False
 	annotate_videos: bool = False
 	asset_path_checks: List[AssetPathCheck] = Field(default_factory=list)
+	# True only when some iteration has trained weights (snapshot-*.pt) on disk;
+	# config.yaml's iteration number alone does not mean a model exists.
+	has_trained_model: bool = False
+	# Set when the loaded project's name will break training (e.g. a dot).
+	project_name_issue: str | None = None
+	project_name_suggestion: str | None = None
 
 
 class JobStatus(str, Enum):

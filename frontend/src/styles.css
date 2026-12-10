@@ -1235,3 +1235,24 @@ button:disabled {
 .resume-section-body {
   padding-top: 0.5rem;
 }
+
+.project-name-issue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.project-name-issue span {
+  flex: 1;
+}
+
+.project-name-issue button {
+  flex-shrink: 0;
+  width: auto;
+  margin-bottom: 0;
+}
+
+.job-failure {
+  margin-top: 0.6rem;
+}
