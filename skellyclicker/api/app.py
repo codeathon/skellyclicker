@@ -359,6 +359,12 @@ def create_dlc(body: CreateProjectBody) -> AppSession:
 		DeeplabcutHandler,
 	)
 
+	from skellyclicker.services.project_names import new_project_name_error
+
+	name_error = new_project_name_error(body.project_name.strip())
+	if name_error:
+		raise HTTPException(status_code=400, detail=name_error)
+
 	bodyparts = body.bodyparts or store.session.tracked_point_names
 	if not bodyparts:
 		raise HTTPException(
@@ -367,7 +373,7 @@ def create_dlc(body: CreateProjectBody) -> AppSession:
 		)
 	store._assert_no_active_job()
 	handler = DeeplabcutHandler.create_deeplabcut_project(
-		project_name=body.project_name,
+		project_name=body.project_name.strip(),
 		project_parent_directory=body.parent_directory,
 		tracked_point_names=bodyparts,
 	)
@@ -519,6 +525,12 @@ def undo_label():
 	if not store.labeling_engine.undo():
 		raise HTTPException(status_code=400, detail="Nothing to undo")
 	return store.labeling_engine.state_dict()
+
+
+@app.post("/api/dlc/fix-project-name", response_model=AppSession)
+def fix_project_name() -> AppSession:
+	"""Rename a dotted project name (Task in config.yaml) so training works."""
+	return store.fix_project_name()
 
 
 @app.post("/api/dlc/train")

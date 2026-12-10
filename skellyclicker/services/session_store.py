@@ -72,7 +72,55 @@ class SessionStore:
 		"""Attach fresh path checks and derived workflow state before API responses."""
 		self._sync_machine_labels_path_to_latest()
 		self.session.asset_path_checks = collect_asset_path_checks(self.session)
+		self._refresh_project_checks()
 		return refresh_workflow_state(self.session)
+
+	def _refresh_project_checks(self) -> None:
+		"""Whether the loaded project has trained weights, and whether its name trains."""
+		from skellyclicker.services.dlc_paths import latest_iteration_with_pytorch_model
+		from skellyclicker.services.project_names import loaded_project_name_issue
+
+		session = self.session
+		session.has_trained_model = False
+		session.project_name_issue = None
+		session.project_name_suggestion = None
+		if not session.dlc_project_path:
+			return
+		try:
+			project_dir, config_path = resolve_dlc_project_input(session.dlc_project_path)
+		except ValueError:
+			return
+		try:
+			session.has_trained_model = latest_iteration_with_pytorch_model(project_dir) is not None
+		except OSError:
+			session.has_trained_model = False
+		issue, suggestion = loaded_project_name_issue(config_path)
+		session.project_name_issue = issue
+		session.project_name_suggestion = suggestion
+
+	def fix_project_name(self) -> AppSession:
+		"""Rename a dotted Task in config.yaml to its safe suggestion and reload."""
+		from skellyclicker.services.project_names import (
+			loaded_project_name_issue,
+			rename_project_task,
+		)
+
+		self._assert_no_active_job()
+		if not self.session.dlc_project_path:
+			raise SessionError("Load a DLC project first")
+		_, config_path = resolve_dlc_project_input(self.session.dlc_project_path)
+		_, suggestion = loaded_project_name_issue(config_path)
+		if not suggestion:
+			raise SessionError("This project's name has nothing to fix automatically")
+		try:
+			backup = rename_project_task(config_path, suggestion)
+		except (OSError, ValueError) as exc:
+			raise SessionError(f"Could not rename the project: {exc}") from exc
+		session = self.load_dlc_project(str(config_path))
+		session.status_message = (
+			f"Project renamed to {suggestion} (backup: {backup.name}). Train again."
+		)
+		return session
 
 	def _bump_generation(self) -> None:
 		self.session.generation += 1

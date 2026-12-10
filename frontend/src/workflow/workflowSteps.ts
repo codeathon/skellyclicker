@@ -46,7 +46,20 @@ function hasLabelsForTrain(session: AppSession): boolean {
 }
 
 function hasTrained(session: AppSession): boolean {
-	return session.dlc_iteration != null;
+	// config.yaml always has an iteration; only saved weights mean a model exists.
+	return session.has_trained_model;
+}
+
+// DeepLabCut's PyTorch trainer breaks on dots in the project name.
+const SAFE_PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+export function safeProjectName(name: string): string {
+	const cleaned = name.trim().replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^[_-]+|[_-]+$/g, "");
+	return cleaned || "project";
+}
+
+export function isSafeProjectName(name: string): boolean {
+	return SAFE_PROJECT_NAME.test(name);
 }
 
 function hasMachineLabels(session: AppSession): boolean {
@@ -167,6 +180,7 @@ export function canOpenLabeler(session: AppSession): boolean {
 export function trainBlockReason(session: AppSession): string | null {
 	if (session.active_job_id) return "Wait for the current job to finish";
 	if (!session.dlc_project_path) return "Load or create a DLC project first";
+	if (session.project_name_issue) return session.project_name_issue;
 	if (!hasVideos(session)) return "Add videos first";
 	if (!hasLabelsForTrain(session)) {
 		return "Label videos or import human labels before training";

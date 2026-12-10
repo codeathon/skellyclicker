@@ -30,6 +30,11 @@ export interface AppSession {
   machine_labels_path: string | null;
   dlc_project_path: string | null;
   dlc_iteration: number | null;
+  /** True only when trained weights (snapshot-*.pt) exist on disk. */
+  has_trained_model: boolean;
+  /** Set when the project's name will break DeepLabCut training. */
+  project_name_issue: string | null;
+  project_name_suggestion: string | null;
   tracked_point_names: string[];
   labeled_frame_count: number;
   frame_count: number;
@@ -271,6 +276,8 @@ export const client = {
     }),
   undoLabel: () =>
     api<LabelingState>("/api/labeling/undo", { method: "POST" }),
+  fixProjectName: () =>
+    api<AppSession>("/api/dlc/fix-project-name", { method: "POST" }),
   loadDlc: (path: string) =>
     api<AppSession>("/api/dlc/load", {
       method: "POST",

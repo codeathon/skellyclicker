@@ -12,6 +12,8 @@ import {
   canAnalyze,
   canOpenLabeler,
   canTrain,
+  isSafeProjectName,
+  safeProjectName,
   analyzeBlockReason,
   deriveWorkflowGuide,
   trainBlockReason,
@@ -78,6 +80,8 @@ export default function App() {
   const [versionProblem, setVersionProblem] = useState<string | null>(null);
   const [openingLabeler, setOpeningLabeler] = useState(false);
   const [jobProgress, setJobProgress] = useState<JobProgressState | null>(null);
+  // Last failed job's reason, shown next to the Train / Analyze buttons.
+  const [jobFailure, setJobFailure] = useState<string | null>(null);
   const watchedJobRef = useRef<string | null>(null);
   const hideJobTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -131,6 +135,12 @@ export default function App() {
         }
         if (msg.type === "done") {
           const failed = msg.status === "failed";
+          if (failed) {
+            // The progress card fades; the reason must stay on screen.
+            const reason = msg.message || `${jobName} failed`;
+            setError(reason);
+            setJobFailure(reason);
+          }
           setJobProgress({
             jobId,
             jobName,
@@ -157,6 +167,7 @@ export default function App() {
   const startJob = useCallback(
     async (jobId: string, jobName: string) => {
       if (hideJobTimerRef.current) clearTimeout(hideJobTimerRef.current);
+      setJobFailure(null);
       setJobProgress({
         jobId,
         jobName,
@@ -167,6 +178,11 @@ export default function App() {
       watchJob(jobId, jobName);
       try {
         const job = await client.getJob(jobId);
+        if (job.status === "failed") {
+          const reason = job.message || `${job.name} failed`;
+          setError(reason);
+          setJobFailure(reason);
+        }
         setJobProgress({
           jobId,
           jobName: job.name,
@@ -287,6 +303,20 @@ export default function App() {
             <>
               <WorkflowStepper guide={guide} />
               <NextStepBanner nextStep={guide.nextStep} />
+              {session.project_name_issue && (
+                <div className="error project-name-issue" role="alert">
+                  <span>{session.project_name_issue}</span>
+                  {session.project_name_suggestion && (
+                    <button
+                      type="button"
+                      disabled={!!session.active_job_id}
+                      onClick={() => run(() => client.fixProjectName())}
+                    >
+                      Rename to {session.project_name_suggestion}
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -356,7 +386,17 @@ export default function App() {
                       "Parent directory for new DLC project",
                     );
                     if (!parent) return;
-                    const name = promptText("Project name");
+                    let name = promptText(
+                      "Project name (letters, numbers, _ and - only)",
+                    );
+                    // A dot in the name makes DeepLabCut training fail later.
+                    while (name && !isSafeProjectName(name)) {
+                      name = promptText(
+                        `"${name}" can't be used: no dots, spaces or other symbols.\n` +
+                          "Use this name or edit it:",
+                        safeProjectName(name),
+                      );
+                    }
                     if (!name) return;
                     let bodyparts = session.tracked_point_names;
                     if (!bodyparts.length) {
@@ -485,6 +525,11 @@ export default function App() {
                 </button>
                 {!canAnalyze(session) && analyzeBlockReason(session) && (
                   <p className="hint inline-hint">{analyzeBlockReason(session)}</p>
+                )}
+                {jobFailure && (
+                  <div className="error job-failure" role="alert">
+                    {jobFailure}
+                  </div>
                 )}
               </div>
 

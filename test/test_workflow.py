@@ -59,10 +59,40 @@ def test_build_workflow_hints_ready_to_analyze():
 		dlc_project_path="/tmp/proj",
 		human_labels_path="/tmp/labels.csv",
 		dlc_iteration=0,
+		has_trained_model=True,
 	)
 	hints = build_workflow_hints(session)
 	assert hints["can_train"] is True
 	assert hints["can_analyze"] is True
+
+
+def test_iteration_without_weights_is_not_ready_to_analyze():
+	"""config.yaml always has an iteration; only trained weights unlock Analyze."""
+	from skellyclicker.services.workflow import derive_workflow_state
+
+	session = _base_session(
+		videos=["/tmp/v.mp4"],
+		dlc_project_path="/tmp/proj",
+		human_labels_path="/tmp/labels.csv",
+		dlc_iteration=3,
+		has_trained_model=False,
+	)
+	hints = build_workflow_hints(session)
+	assert hints["can_analyze"] is False
+	assert "Train the network before analyzing" in hints["missing_analyze"]
+	assert derive_workflow_state(session).value == "ready_to_train"
+
+
+def test_dotted_project_name_blocks_training():
+	session = _base_session(
+		videos=["/tmp/v.mp4"],
+		dlc_project_path="/tmp/proj",
+		human_labels_path="/tmp/labels.csv",
+		project_name_issue="Project name has a dot",
+	)
+	hints = build_workflow_hints(session)
+	assert hints["can_train"] is False
+	assert "Project name has a dot" in hints["missing_train"]
 
 
 def test_build_workflow_hints_blocks_during_job():
